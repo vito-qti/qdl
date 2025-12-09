@@ -433,6 +433,8 @@ static void print_usage(FILE *out)
 	fprintf(out, " -t, --create-digests=T\t\tGenerate table of digests in the T folder\n");
 	fprintf(out, " -T, --slot=T\t\t\tSet slot number T for multiple storage devices\n");
 	fprintf(out, " -D, --vip-table-path=T\t\tUse digest tables in the T folder for VIP\n");
+	fprintf(out, " -p, --prog-only\t\t\tLoad only the programmer. Mutually exclusive with --fh-only\n");
+	fprintf(out, " -o, --fh-only\t\t\tSend only firehose commands. Mutually exclusive with --prog-only\n");
 	fprintf(out, " -h, --help\t\t\tPrint this usage info\n");
 	fprintf(out, " <program-xml>\txml file containing <program> or <erase> directives\n");
 	fprintf(out, " <patch-xml>\txml file containing <patch> directives\n");
@@ -460,6 +462,9 @@ int main(int argc, char **argv)
 	bool allow_fusing = false;
 	bool allow_missing = false;
 	long out_chunk_size = 0;
+	bool prog_only = false;
+	bool fh_only = false;
+	int n_req_args;
 	unsigned int slot = UINT_MAX;
 	struct qdl_device *qdl = NULL;
 	enum QDL_DEVICE_TYPE qdl_dev_type = QDL_DEVICE_USB;
@@ -478,11 +483,13 @@ int main(int argc, char **argv)
 		{"dry-run", no_argument, 0, 'n'},
 		{"create-digests", required_argument, 0, 't'},
 		{"slot", required_argument, 0, 'T'},
+		{"prog-only", no_argument, 0, 'p'},
+		{"fh-only", no_argument, 0, 'o'},
 		{"help", no_argument, 0, 'h'},
 		{0, 0, 0, 0}
 	};
 
-	while ((opt = getopt_long(argc, argv, "dvi:lu:S:D:s:fcnt:T:h", options, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "dvi:lu:S:D:s:fcnt:T:poh", options, NULL)) != -1) {
 		switch (opt) {
 		case 'd':
 			qdl_debug = true;
@@ -528,14 +535,32 @@ int main(int argc, char **argv)
 		case 'h':
 			print_usage(stdout);
 			return 0;
+		case 'p':
+			prog_only = true;
+			break;
+		case 'o':
+			fh_only = true;
+			break;
 		default:
 			print_usage(stderr);
 			return 1;
 		}
 	}
 
-	/* at least 2 non optional args required */
-	if ((optind + 2) > argc) {
+	if (fh_only && prog_only) {
+		errx(1, "Can't use both --prog-only and --fh-only options\n");
+		return 1;
+	}
+
+	if (fh_only || prog_only) {
+		/* at least 1 non optional args required */
+		n_req_args = 1;
+	} else {
+		/* at least 2 non optional args required */
+		n_req_args = 2;
+	}
+
+	if ((optind + n_req_args) > argc) {
 		print_usage(stderr);
 		return 1;
 	}
@@ -570,11 +595,13 @@ int main(int argc, char **argv)
 	if (qdl_debug)
 		print_version();
 
-	ret = decode_programmer(argv[optind++], sahara_images, &single_image);
-	if (ret < 0)
-		exit(1);
+	if (!fh_only) {
+		ret = decode_programmer(argv[optind++], sahara_images, &single_image);
+		if (ret < 0)
+			exit(1);
+	}
 
-	do {
+	while (optind < argc) {
 		type = detect_type(argv[optind]);
 		if (type < 0 || type == QDL_FILE_UNKNOWN)
 			errx(1, "failed to detect file type of %s\n", argv[optind]);
@@ -627,7 +654,8 @@ int main(int argc, char **argv)
 			errx(1, "%s type not yet supported", argv[optind]);
 			break;
 		}
-	} while (++optind < argc);
+		optind++;
+	}
 
 	ret = qdl_open(qdl, serial);
 	if (ret)
@@ -635,16 +663,29 @@ int main(int argc, char **argv)
 
 	qdl->storage_type = storage_type;
 
-	ret = sahara_run(qdl, sahara_images, single_image, NULL, NULL);
-	if (ret < 0)
-		goto out_cleanup;
+	if (!fh_only) {
+		if (qdl_debug)
+			printf("Loading programmer...\n");
 
-	if (ufs_need_provisioning())
-		ret = firehose_provision(qdl);
-	else
-		ret = firehose_run(qdl);
-	if (ret < 0)
-		goto out_cleanup;
+		ret = sahara_run(qdl, sahara_images, single_image, NULL, NULL);
+		if (ret < 0)
+			goto out_cleanup;
+	}
+
+	if (!prog_only) {
+		if (qdl_debug)
+			printf("Processing firehose commands...\n");
+
+		if (ufs_need_provisioning())
+			ret = firehose_provision(qdl);
+		else
+			ret = firehose_run(qdl);
+		if (ret < 0)
+			goto out_cleanup;
+
+		if (!fh_only)
+			firehose_reset(qdl);
+	}
 
 out_cleanup:
 	if (vip_generate_dir)

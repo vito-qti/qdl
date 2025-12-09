@@ -937,7 +937,7 @@ static int firehose_set_bootable(struct qdl_device *qdl, int part)
 	return 0;
 }
 
-static int firehose_reset(struct qdl_device *qdl)
+int firehose_reset(struct qdl_device *qdl)
 {
 	xmlNode *root;
 	xmlNode *node;
@@ -1013,8 +1013,6 @@ int firehose_provision(struct qdl_device *qdl)
 	else
 		ux_info("UFS provisioning failed\n");
 
-	firehose_reset(qdl);
-
 	return ret;
 
 }
@@ -1065,8 +1063,6 @@ int firehose_run(struct qdl_device *qdl)
 		}
 		firehose_set_bootable(qdl, bootable);
 	}
-
-	firehose_reset(qdl);
 
 	return 0;
 }
